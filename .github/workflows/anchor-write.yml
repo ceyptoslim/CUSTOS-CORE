@@ -3,19 +3,34 @@ name: anchor-write
 # Writes a new epoch to custos-anchors when the frozen observation sets change.
 #
 # Rules this workflow is built around:
-#   * It runs only on a push to main, and the job itself re-checks that. It must
-#     never run for a pull request, so a change under review cannot anchor
-#     itself. No pull_request or pull_request_target trigger exists here.
+#   * It runs on a push to main and on a weekly schedule, and the job itself
+#     re-checks that the ref is main. It must never run for a pull request, so a
+#     change under review cannot anchor itself. No pull_request or
+#     pull_request_target trigger exists here.
 #   * The token lives in the anchor-write environment, restricted to main, so it
 #     is not readable from a pull request workflow even if one were added.
 #   * It refuses to write an epoch that would violate containment. If a digest
 #     anchored earlier has moved, the writer stops instead of publishing a record
 #     that launders the change. The anchor repository's own verify workflow would
 #     catch it too, but a refusal here is the cheaper place to fail.
+#   * A run that finds nothing new still writes an epoch. A heartbeat is the
+#     difference between "the frozen records did not change" and "the runner
+#     never started", and an outside holder cannot tell those apart from silence.
+#
+# What the schedule does NOT do: the input is docs/red-proof-records, so a
+# scheduled run can only anchor a CI Red-Proof run whose artifacts were
+# committed there. A weekly red-proof run that never lands in that directory is
+# not anchored by this trigger, and no schedule change can fix that. Where run
+# digests come from is a separate decision.
 
 on:
   push:
     branches: [main]
+  schedule:
+    # Weekly, one hour after CI Red-Proof (0 6 * * 1), so a scheduled run
+    # follows the run it would anchor. GitHub's scheduler is best-effort and can
+    # delay or drop a run; the heartbeat is what makes a missing epoch evidence.
+    - cron: "0 7 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -64,7 +79,7 @@ jobs:
             --chain "$RUNNER_TEMP/anchors" \
             --chain-source "https://github.com/ceyptoslim/custos-anchors"
 
-      - name: Build the next epoch if anything moved
+      - name: Build the next epoch, heartbeat included
         id: build
         run: |
           set -euo pipefail
@@ -76,12 +91,12 @@ jobs:
           # A scheme change is an epoch even when every digest is identical: the
           # record pins the script, so a new script under an old anchor would
           # claim a reproducibility nobody can check.
+          heartbeat=no
           if [ "$current_aggregate" = "$anchored_aggregate" ] && [ "$current_script" = "$anchored_script" ]; then
-            echo "nothing to anchor: the aggregate and the script digest both match the newest record"
-            echo "write=no" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$current_aggregate" != "$anchored_aggregate" ]; then
+            heartbeat=yes
+            echo "nothing moved: the aggregate and the script digest both match the newest record"
+            echo "writing a heartbeat epoch so a quiet run is not indistinguishable from a runner that never started"
+          elif [ "$current_aggregate" != "$anchored_aggregate" ]; then
             echo "reason: the aggregate moved"
           else
             echo "reason: the digest scheme changed, script $anchored_script became $current_script"
@@ -93,6 +108,7 @@ jobs:
             > "$RUNNER_TEMP/epoch-$next_epoch.json"
           echo "writing epoch $next_epoch, previous $prev_hash"
           echo "write=yes" >> "$GITHUB_OUTPUT"
+          echo "heartbeat=$heartbeat" >> "$GITHUB_OUTPUT"
           echo "epoch=$next_epoch" >> "$GITHUB_OUTPUT"
 
       - name: Append the record to custos-anchors
@@ -109,8 +125,14 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add "anchors/epoch-$epoch.json"
           {
-            printf 'anchors: epoch %s from CUSTOS-CORE %s\n\n' "$epoch" "$GITHUB_SHA"
-            printf 'Previous epoch %s. Written by the anchoring workflow on a push to main.\n' "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["prev_anchor_hash"][:12])' "anchors/epoch-$epoch.json")"
+            if [ "${{ steps.build.outputs.heartbeat }}" = "yes" ]; then
+              printf 'anchors: epoch %s heartbeat from CUSTOS-CORE %s\n\n' "$epoch" "$GITHUB_SHA"
+              printf 'No digest moved. The epoch is written anyway, so that a missing one means the\n'
+              printf 'runner did not run rather than that the frozen records were quiet.\n\n'
+            else
+              printf 'anchors: epoch %s from CUSTOS-CORE %s\n\n' "$epoch" "$GITHUB_SHA"
+            fi
+            printf 'Previous epoch %s. Written by the anchoring workflow.\n' "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["prev_anchor_hash"][:12])' "anchors/epoch-$epoch.json")"
             printf 'The digest scheme is scripts/anchor_digest.sh at the named commit.\n'
           } > "$RUNNER_TEMP/commit-msg.txt"
           git commit -F "$RUNNER_TEMP/commit-msg.txt"
