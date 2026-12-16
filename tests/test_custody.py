@@ -391,3 +391,67 @@ class TestApiWiring:
         text = r.text
         assert "custos_custody_enabled" in text
         assert "# HELP custos_custody_enabled" in text
+
+
+class TestGateBlockInAnchor:
+    """The optional gate block on an anchor record.
+
+    A repeated chain_length cannot distinguish a quiet store from a writer that
+    is refusing to write. The gate block carries the store owner's refusal count
+    so the anchor can say which one it is. It is hashed only when present, which
+    is what lets every anchor written before the field existed keep verifying.
+    """
+
+    def _record(self, **kw):
+        from custos.custody import AnchorRecord
+        base = dict(
+            tenant_id="t", epoch=1, chain_length=5, head_hash="h",
+            anchored_at_utc="2026-12-16T00:00:00Z", prev_anchor_hash="p",
+        )
+        base.update(kw)
+        return AnchorRecord(**base)
+
+    def test_absent_gate_hashes_as_before_the_field_existed(self):
+        import hashlib, json
+        legacy = hashlib.sha256(json.dumps({
+            "tenant_id": "t", "epoch": 1, "chain_length": 5, "head_hash": "h",
+            "anchored_at_utc": "2026-12-16T00:00:00Z", "prev_anchor_hash": "p",
+            "gap": None,
+        }, sort_keys=True).encode("utf-8")).hexdigest()
+        assert self._record().compute_hash() == legacy
+
+    def test_present_gate_is_covered_by_the_hash(self):
+        r = self._record(gate={"refusals": 3, "last_rule": "x", "last_at": "y"})
+        before = r.compute_hash()
+        r.gate = {"refusals": 0, "last_rule": None, "last_at": None}
+        assert r.compute_hash() != before
+
+    def test_gate_survives_a_round_trip(self):
+        from custos.custody import AnchorRecord
+        r = self._record(gate={"refusals": 3})
+        r.anchor_hash = r.compute_hash()
+        back = AnchorRecord.from_dict(r.to_dict())
+        assert back.gate == {"refusals": 3}
+        assert back.compute_hash() == r.anchor_hash
+
+    def test_manager_carries_the_provider_block(self):
+        from custos.custody import AnchorManager, MemorySink
+        chain = _make_chain(3)
+        sink = MemorySink()
+        mgr = AnchorManager([sink], lambda: {"default": chain}, anchor_n=1, anchor_t=0.05,
+                            metadata_provider=lambda _t: {"refusals": 7})
+        mgr.anchor_due(force=True)
+        assert sink.anchors[-1].gate == {"refusals": 7}
+        assert sink.anchors[-1].anchor_hash == sink.anchors[-1].compute_hash()
+
+    def test_a_failing_provider_never_blocks_the_anchor(self):
+        from custos.custody import AnchorManager, MemorySink
+        chain = _make_chain(2)
+        sink = MemorySink()
+        def boom(_t):
+            raise RuntimeError("state file unreadable")
+        mgr = AnchorManager([sink], lambda: {"default": chain}, anchor_n=1, anchor_t=0.05,
+                            metadata_provider=boom)
+        mgr.anchor_due(force=True)
+        assert sink.anchors[-1].gate is None
+        assert sink.anchors[-1].anchor_hash == sink.anchors[-1].compute_hash()

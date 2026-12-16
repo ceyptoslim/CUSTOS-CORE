@@ -66,22 +66,36 @@ class AnchorRecord:
     anchored_at_utc: str
     prev_anchor_hash: str
     gap: Optional[dict] = None
+    # An in-band observation about the gate that owns the anchored store, supplied
+    # by the caller. A repeated chain_length cannot by itself distinguish a quiet
+    # store from a writer that is refusing to write: on 2026-12-14 the store sat at
+    # length 34 for 28 hours while every proposal was refused as
+    # action_gate_record_unwritable, and the heartbeats recorded the flat length
+    # faithfully without saying why. This field carries the refusal count and the
+    # last refusal rule so a flat length with a rising count reads as a closed gate
+    # and a flat length with no rise reads as quiet.
+    #
+    # Conditional, exactly like the audit record's optional preimage fields: it is
+    # hashed only when set, so every anchor written before this field existed
+    # hashes byte-identically and keeps verifying.
+    gate: Optional[dict] = None
     anchor_hash: str = ""
 
     def compute_hash(self) -> str:
-        payload = json.dumps(
-            {
-                "tenant_id": self.tenant_id,
-                "epoch": self.epoch,
-                "chain_length": self.chain_length,
-                "head_hash": self.head_hash,
-                "anchored_at_utc": self.anchored_at_utc,
-                "prev_anchor_hash": self.prev_anchor_hash,
-                "gap": self.gap,
-            },
-            sort_keys=True,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        fields = {
+            "tenant_id": self.tenant_id,
+            "epoch": self.epoch,
+            "chain_length": self.chain_length,
+            "head_hash": self.head_hash,
+            "anchored_at_utc": self.anchored_at_utc,
+            "prev_anchor_hash": self.prev_anchor_hash,
+            "gap": self.gap,
+        }
+        if self.gate is not None:
+            fields["gate"] = self.gate
+        return hashlib.sha256(
+            json.dumps(fields, sort_keys=True).encode("utf-8")
+        ).hexdigest()
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -96,6 +110,7 @@ class AnchorRecord:
             anchored_at_utc=d["anchored_at_utc"],
             prev_anchor_hash=d["prev_anchor_hash"],
             gap=d.get("gap"),
+            gate=d.get("gate"),
             anchor_hash=d.get("anchor_hash", ""),
         )
 
@@ -355,8 +370,15 @@ class AnchorManager:
         get_chains: Callable[[], Dict[str, "object"]],
         anchor_n: int = 50,
         anchor_t: float = 300.0,
+        metadata_provider: Optional[Callable[[str], Optional[dict]]] = None,
     ) -> None:
         self._sinks = sinks
+        # Optional per-tenant observation carried inside each new anchor. The
+        # manager itself knows nothing about gates; the caller decides what the
+        # block contains. A provider that raises or returns None simply means the
+        # anchor carries no gate block, which is how every anchor before this
+        # option existed still verifies.
+        self._metadata_provider = metadata_provider
         self._get_chains = get_chains
         self._anchor_n = max(1, int(anchor_n))
         self._anchor_t = max(0.05, float(anchor_t))
@@ -369,6 +391,20 @@ class AnchorManager:
         self.last_error: Optional[str] = None
 
     # -- state ----------------------------------------------------------
+
+    def _gate_block(self, tenant_id: str) -> Optional[dict]:
+        """The caller's observation for this tenant, or None.
+
+        Never raises: an anchor must not be blocked because a diagnostic could
+        not be read. A failure here leaves the block off rather than inventing
+        one, and the next anchor tries again.
+        """
+        if self._metadata_provider is None:
+            return None
+        try:
+            return self._metadata_provider(tenant_id)
+        except Exception:  # noqa: BLE001 - a diagnostic never blocks custody
+            return None
 
     def _tenant_state(self, tenant_id: str) -> dict:
         if tenant_id not in self._state:
@@ -474,6 +510,7 @@ class AnchorManager:
             anchored_at_utc=_utc_now(),
             prev_anchor_hash=st["anchor_hash"],
             gap=st["pending_gap"],
+            gate=self._gate_block(tenant_id),
         )
         anchor.anchor_hash = anchor.compute_hash()
 
