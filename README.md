@@ -93,7 +93,7 @@ verify: OK
 
 [github.com/ceyptoslim/CUSTOS-CORE](https://github.com/ceyptoslim/CUSTOS-CORE)
 
-**Verified:** 2026-11-20 CI run on `main` (`0607780`) | **Tests:** 1210 passed, 50 skipped | **Coverage:** 89%
+**Verified:** 2026-12-16 CI run on `main` (`e2f1ab2`) | **Tests:** 1215 passed, 50 skipped | **Coverage:** 89%
 
 *Count basis:* the `CUSTOS CI` job for that commit (Python 3.11), so every figure in the line above is
 reproducible from the workflow run rather than from a laptop. A local run collects a different total
@@ -312,7 +312,7 @@ Chain-head custody is **implemented, not a target**: internal-timestamped and RF
 | "Google OAuth in Base44 apps" | ✅ | |
 | "Google OAuth in CUSTOS-CORE" | | ❌ — not in the codebase |
 | "Solana/Ethereum/ZK implemented" | | ❌ — architecture target |
-| "1210 tests, 89% coverage" (CUSTOS-CORE) | ✅ | |
+| "1215 tests, 89% coverage" (CUSTOS-CORE) | ✅ | |
 | "133 tests, 91% coverage" (LORL-9.1) | ✅ | |
 
 For formal audit: authoritative evidence should be commit SHA + CI run + test output + coverage artifact, not a document stating test counts.
