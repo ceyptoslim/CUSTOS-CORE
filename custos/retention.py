@@ -105,6 +105,14 @@ class ContentStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._path)
         conn.row_factory = sqlite3.Row
+        # A purge has to remove the body from the file, not only from the view.
+        # SQLite's default marks a deleted row's page free and leaves the bytes
+        # in place until something reuses that page, so an erasure would depend
+        # on a later write rather than on the delete itself. secure_delete makes
+        # SQLite overwrite the freed bytes with zeros. The pragma is
+        # per-connection, so it is set here to cover every delete path in this
+        # store rather than only the purge.
+        conn.execute("PRAGMA secure_delete=ON")
         return conn
 
     def _init(self) -> None:

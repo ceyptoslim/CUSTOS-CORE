@@ -17,7 +17,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from custos.retention import ContentPurged
+from custos.retention import ContentPurged, ContentStore
 
 from custos.content_retention import (
     ADMIN_TOKEN_ENV,
@@ -594,3 +594,16 @@ class TestTheActionGateKeepsWhatItDecidedOn:
             assert body["allowed"] is False, body
             assert "could not be recorded" in body["reason"], body
             assert body["audit_record_hash"] is None, body
+
+
+def test_secure_delete_is_on_for_every_store_connection(tmp_path):
+    """The erasure must not depend on a later write reusing the freed page.
+
+    SQLite leaves a deleted row's bytes in place unless secure_delete is on.
+    Without this pragma the purge test passes or fails by timing, which is how
+    it passed on 3.11 and failed on 3.10 and 3.12. Assert the setting directly
+    so it cannot be silently dropped again.
+    """
+    store = ContentStore(str(tmp_path / "content-default.sqlite"))
+    with store._connect() as conn:
+        assert conn.execute("PRAGMA secure_delete").fetchone()[0] == 1
