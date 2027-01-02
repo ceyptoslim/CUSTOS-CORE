@@ -93,9 +93,10 @@ verify: OK
 
 [github.com/ceyptoslim/CUSTOS-CORE](https://github.com/ceyptoslim/CUSTOS-CORE)
 
-**Verified:** 2026-12-16 CI run on `main` (`e2f1ab2`) | **Tests:** 1215 passed, 50 skipped | **Coverage:** 89%
+**Verified:** 2026-12-28 CI run on `main` (`b0689a3a`) | **Tests:** 1216 passed, 50 skipped | **Coverage:** 89%
 
-*Count basis:* the `CUSTOS CI` job for that commit (Python 3.11), so every figure in the line above is
+*Count basis:* the `CUSTOS CI` job for that commit (Python 3.11; the 3.10 and 3.12 jobs report the same
+1216 passed, 50 skipped, 89%), so every figure in the line above is
 reproducible from the workflow run rather than from a laptop. A local run collects a different total
 depending on which optional packages are present (`requirements-benchmark.txt`, the MCP SDK, a local
 OPA server), which is why the committed figure is the CI one.
@@ -312,7 +313,7 @@ Chain-head custody is **implemented, not a target**: internal-timestamped and RF
 | "Google OAuth in Base44 apps" | ✅ | |
 | "Google OAuth in CUSTOS-CORE" | | ❌ — not in the codebase |
 | "Solana/Ethereum/ZK implemented" | | ❌ — architecture target |
-| "1215 tests, 89% coverage" (CUSTOS-CORE) | ✅ | |
+| "1216 tests, 89% coverage" (CUSTOS-CORE) | ✅ | |
 | "133 tests, 91% coverage" (LORL-9.1) | ✅ | |
 
 For formal audit: authoritative evidence should be commit SHA + CI run + test output + coverage artifact, not a document stating test counts.
